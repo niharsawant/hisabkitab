@@ -9,16 +9,19 @@ category = "Food"
 keys = ["example power company"]
 category = "Bills"
 
-# Family and personal account statements currently support ICICI.
-# Personal credit cards support ICICI or HSBC. HSBC statements are CSV files.
+# File types are CSV or XLS. Family/personal accounts support ICICI XLS;
+# personal credit cards support ICICI XLS or HSBC CSV.
 [statements]
 family_account_bank = "ICICI"
+family_account_file_type = "XLS"
 personal_account_bank = "ICICI"
+personal_account_file_type = "XLS"
 personal_credit_account_bank = "ICICI"
-# For an HSBC credit card CSV, change the value above to "HSBC".
+personal_credit_account_file_type = "XLS"
+# For an HSBC credit card CSV, set personal_credit_account_bank = "HSBC"
+# and personal_credit_account_file_type = "CSV".
 
 [google_sheets]
 personal_and_credit_url = "https://docs.google.com/spreadsheets/d/REPLACE_WITH_PERSONAL_SHEET_ID/edit?gid=0"
 family_url = "https://docs.google.com/spreadsheets/d/REPLACE_WITH_FAMILY_SHEET_ID/edit?gid=0"
-duplicate_window = 10
 service_account_file = "service-account.json"

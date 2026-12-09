@@ -4,18 +4,16 @@ Convert family, personal bank, and credit card statements into date-sorted CSV f
 
 ## ⚙️ Setup
 
-The script reads `.xls` and `.xlsx` statements, plus headerless CSV files for HSBC credit cards. First, install the required packages and make a local copy of the example configuration:
+The script reads `.xls` statements and headerless HSBC credit card CSV files. Google Sheets support requires Python 3.11 or newer. Set up a virtual environment and install the required packages:
 
 ```sh
-python3 -m pip install python-calamine google-api-python-client google-auth
+python3.11 -m venv .venv
+source .venv/bin/activate
+python -m pip install python-calamine google-api-python-client google-auth
 cp config.example.toml config.toml
 ```
 
-If you’re using Python earlier than 3.11, install `tomli` too:
-
-```sh
-python3 -m pip install tomli
-```
+In your IDE, select `.venv/bin/python` as the project interpreter. Activate the virtual environment in each new terminal before running HisabKitab.
 
 ### 📄 Configure the TOML file
 
@@ -28,11 +26,13 @@ Here’s what you can configure:
 | `rules.keys` | Text snippets to look for in a transaction note. Matches are case-insensitive. |
 | `rules.category` | The category to use when one of the rule’s keys matches. |
 | `statements.family_account_bank` | Bank for the family account statement. Currently only `ICICI` is supported. |
+| `statements.family_account_file_type` | Family account file type. Currently `XLS` is supported with ICICI. |
 | `statements.personal_account_bank` | Bank for the personal account statement. Currently only `ICICI` is supported. |
-| `statements.personal_credit_account_bank` | Bank for the personal credit card statement. Supports `ICICI` (Excel) and `HSBC` (CSV). |
+| `statements.personal_account_file_type` | Personal account file type. Currently `XLS` is supported with ICICI. |
+| `statements.personal_credit_account_bank` | Bank for the personal credit card statement. Supports `ICICI` (XLS) and `HSBC` (CSV). |
+| `statements.personal_credit_account_file_type` | Credit card file type: `XLS` for ICICI or `CSV` for HSBC. |
 | `google_sheets.personal_and_credit_url` | The sheet where personal bank and credit card transactions are combined. |
 | `google_sheets.family_url` | The sheet for family bank transactions. |
-| `google_sheets.duplicate_window` | How many recent sheet records to check for duplicates. The default is `10`. |
 | `google_sheets.service_account_file` | The path to the Google service account JSON key. The default is `service-account.json` in the project folder. |
 
 Add one `[[rules]]` block for each category. For example:
@@ -49,7 +49,7 @@ category = "Bills"
 
 If none of the keywords match, the transaction is categorized as `Others`.
 
-The three bank settings live in `[statements]`. Family and personal bank accounts currently use `ICICI`. For personal credit cards, use `ICICI` for the existing Excel statement or `HSBC` for the HSBC CSV statement. The HSBC CSV must not have a header row; its first three columns must be date, note, and amount, in that order. Category is inferred from the note using the same rules as the other statements.
+The bank and file type settings live in `[statements]`. Family and personal bank accounts currently support `ICICI` with `XLS`. Personal credit cards support `ICICI` with `XLS`, or `HSBC` with `CSV`. Other bank and file type combinations produce an error. The HSBC CSV must not have a header row; its first three columns must be date, note, and amount, in that order. Category is inferred from the note using the same rules as the other statements.
 
 ### 🔗 Connect to Google Sheets
 
@@ -73,7 +73,6 @@ Add or update this `[google_sheets]` section in `config.toml`:
 [google_sheets]
 personal_and_credit_url = "https://docs.google.com/spreadsheets/d/YOUR_PERSONAL_SHEET_ID/edit?gid=0"
 family_url = "https://docs.google.com/spreadsheets/d/YOUR_FAMILY_SHEET_ID/edit?gid=0"
-duplicate_window = 10
 service_account_file = "service-account.json"
 ```
 
@@ -81,14 +80,14 @@ Replace the sample IDs with the IDs from your spreadsheets. The ID is the part a
 
 For a sheet that already contains data, its header row should be somewhere in the first 10 rows. HisabKitab recognizes names such as `Date` or `Transaction Date`, and `Note`, `Notes`, or `Details`. Missing HisabKitab columns are added after the existing columns. Existing headers and custom columns are kept in place; an empty sheet can be initialized automatically.
 
-When syncing, the script compares the latest `duplicate_window` records in each sheet with the corresponding generated CSV rows. Personal bank and credit card records are combined for the personal sheet; family records are checked against the family sheet. Matching rows are skipped. If every fetched sheet record is already in its CSV batch, the run stops with an error and suggests increasing `duplicate_window`. This check happens before writing, so neither sheet is updated in that case.
+When syncing, the script compares every generated CSV row with all transaction rows in the matching Google Sheet. Personal bank and credit card records are combined for the personal sheet; family records are checked against the family sheet. Existing transactions and duplicate rows within a local batch are skipped, and new rows are prepended. After syncing, the console reports how many duplicate rows were skipped.
 
 ## ▶️ Run the script
 
 Run without `--dev` to enter your statement paths and sync transactions to Google Sheets:
 
 ```sh
-python3 hisabkitab.py
+python hisabkitab.py
 ```
 
 At each prompt, enter a local file path or `file://` URL. The prompts appear in this order:
@@ -97,7 +96,7 @@ At each prompt, enter a local file path or `file://` URL. The prompts appear in 
 2. Personal bank account
 3. Personal credit card statement
 
-You can leave a prompt blank to skip that statement. Missing or invalid files are warned about and skipped; at least one valid file is needed. CSV filenames include the run date, and transaction dates use `YYYY-MM-DD`:
+You can leave a prompt blank to skip that statement. Missing files and invalid paths are warned about and skipped; a file whose extension does not match its configured bank format raises an error. At least one valid file is needed. CSV filenames include the run date, and transaction dates use `YYYY-MM-DD`:
 
 - `family-YYYY-MM-DD.csv`
 - `personal-YYYY-MM-DD.csv`
@@ -115,13 +114,13 @@ During development, keep any statements you want to process in `input/` using th
 | --- | --- |
 | Family bank account | `family.xls` |
 | Personal bank account | `personal.xls` |
-| Personal credit card with ICICI selected | `credit-personal.xls` |
-| Personal credit card with HSBC selected | `credit-personal.csv` |
+| Personal credit card configured as ICICI / XLS | `credit-personal.xls` |
+| Personal credit card configured as HSBC / CSV | `credit-personal.csv` |
 
 Then run:
 
 ```sh
-python3 hisabkitab.py --dev
+python hisabkitab.py --dev
 ```
 
 HisabKitab processes whichever of these files are present, as long as at least one is available. It saves the CSVs to `output/` and skips Google Sheets writes in development mode.
