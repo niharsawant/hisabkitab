@@ -255,7 +255,10 @@ def make_cell(value: object, field: Optional[str] = None) -> dict[str, object]:
         transaction_date = parse_date(value)
         if transaction_date is None:
             raise ValueError(f"Invalid transaction date for Google Sheets: {value!r}")
-        return {"userEnteredValue": {"stringValue": transaction_date.isoformat()}}
+        # Google Sheets stores dates as serial numbers. Writing ISO dates as
+        # strings makes them text cells and can display a leading apostrophe.
+        serial = (transaction_date - date(1899, 12, 30)).days
+        return {"userEnteredValue": {"numberValue": serial}}
     if field == "amount":
         try:
             return {"userEnteredValue": {"numberValue": float(Decimal(str(value).replace(",", "").strip()))}}
@@ -325,6 +328,25 @@ def prepend_unique_rows(
                 "fields": "userEnteredValue",
             }
         })
+        date_column = indexes.get("date")
+        if date_column is not None:
+            requests.append({
+                "repeatCell": {
+                    "range": {
+                        "sheetId": sheet_id,
+                        "startRowIndex": data_start,
+                        "endRowIndex": data_start + len(values),
+                        "startColumnIndex": date_column,
+                        "endColumnIndex": date_column + 1,
+                    },
+                    "cell": {
+                        "userEnteredFormat": {
+                            "numberFormat": {"type": "DATE", "pattern": "yyyy-mm-dd"}
+                        }
+                    },
+                    "fields": "userEnteredFormat.numberFormat",
+                }
+            })
 
     if rows_to_insert:
         values = []
