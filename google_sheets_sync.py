@@ -40,10 +40,6 @@ class InvalidServiceAccountConfig(RuntimeError):
     """Raised when Sheets sync is requested before valid credentials are configured."""
 
 
-class DuplicateRecordsFound(RuntimeError):
-    """Raised when the complete remote comparison window is already in the local CSV batch."""
-
-
 def normalize_header(value: object) -> str:
     return " ".join(str(value or "").strip().casefold().replace("_", " ").split())
 
@@ -142,19 +138,6 @@ class DuplicateIndex:
                 self.fallbacks_without_reference.add(key)
 
 
-def deduplicate_local(rows: list[dict[str, str]]) -> list[dict[str, str]]:
-    """Sort and deduplicate a local batch before comparing it with a sheet."""
-    ordered_rows = sorted(rows, key=lambda row: parse_date(row.get("Date")) or date.min, reverse=True)
-    index = DuplicateIndex()
-    unique = []
-    for row in ordered_rows:
-        if index.contains(row):
-            continue
-        index.add(row)
-        unique.append(row)
-    return unique
-
-
 def target_field_indexes(headers: list[object]) -> tuple[dict[str, int], list[tuple[int, str]]]:
     indexes: dict[str, int] = {}
     new_headers: list[tuple[int, str]] = []
@@ -203,11 +186,10 @@ def locate_sheet(service: Any, spreadsheet_id: str, gid: int) -> dict[str, Any]:
     raise ValueError(f"Worksheet gid={gid} was not found in spreadsheet {spreadsheet_id}")
 
 
-def get_header_and_recent_rows(
+def get_header_and_rows(
     service: Any,
     spreadsheet_id: str,
     title: str,
-    recent_count: int = 10,
 ) -> tuple[int, list[object], list[list[object]]]:
     prefix = a1_sheet_title(title)
     first_rows = service.spreadsheets().values().get(
@@ -239,13 +221,12 @@ def get_header_and_recent_rows(
             )
 
     start_row = header_index + 2  # A1 notation; immediately after the header.
-    end_row = start_row + max(1, recent_count) - 1
-    recent = service.spreadsheets().values().get(
+    rows = service.spreadsheets().values().get(
         spreadsheetId=spreadsheet_id,
-        range=f"{prefix}!A{start_row}:{MAX_COLUMNS_RANGE}{end_row}",
+        range=f"{prefix}!A{start_row}:{MAX_COLUMNS_RANGE}",
         valueRenderOption="UNFORMATTED_VALUE",
     ).execute().get("values", [])
-    return header_index, headers, recent
+    return header_index, headers, rows
 
 
 def make_cell(value: object, field: Optional[str] = None) -> dict[str, object]:
@@ -275,22 +256,25 @@ def prepend_unique_rows(
     sheet_properties: dict[str, Any],
     header_index: int,
     headers: list[object],
-    recent_rows: list[list[object]],
+    sheet_rows: list[list[object]],
     local_rows: list[dict[str, str]],
-    duplicate_window: int = 10,
-) -> int:
+) -> tuple[int, int]:
     indexes, new_headers = target_field_indexes(headers)
-    duplicates = DuplicateIndex()
-    for row in recent_rows[:duplicate_window]:
+    sheet_duplicates = DuplicateIndex()
+    for row in sheet_rows:
         if any(value not in (None, "") for value in row):
-            duplicates.add(sheet_row_to_record(row, indexes))
+            sheet_duplicates.add(sheet_row_to_record(row, indexes))
 
-    ordered_local = deduplicate_local(local_rows)
+    ordered_local = sorted(local_rows, key=lambda row: parse_date(row.get("Date")) or date.min, reverse=True)
+    local_duplicates = DuplicateIndex()
     rows_to_insert = []
+    duplicate_count = 0
     for row in ordered_local:
-        if duplicates.contains(row):
+        if sheet_duplicates.contains(row) or local_duplicates.contains(row):
+            duplicate_count += 1
             continue
         rows_to_insert.append(row)
+        local_duplicates.add(row)
     sheet_id = int(sheet_properties["sheetId"])
     data_start = header_index + 1
     column_count = max(len(headers), max(indexes.values(), default=-1) + 1)
@@ -328,26 +312,6 @@ def prepend_unique_rows(
                 "fields": "userEnteredValue",
             }
         })
-        date_column = indexes.get("date")
-        if date_column is not None:
-            requests.append({
-                "repeatCell": {
-                    "range": {
-                        "sheetId": sheet_id,
-                        "startRowIndex": data_start,
-                        "endRowIndex": data_start + len(values),
-                        "startColumnIndex": date_column,
-                        "endColumnIndex": date_column + 1,
-                    },
-                    "cell": {
-                        "userEnteredFormat": {
-                            "numberFormat": {"type": "DATE", "pattern": "yyyy-mm-dd"}
-                        }
-                    },
-                    "fields": "userEnteredFormat.numberFormat",
-                }
-            })
-
     if rows_to_insert:
         values = []
         for record in rows_to_insert:
@@ -382,9 +346,28 @@ def prepend_unique_rows(
                 "fields": "userEnteredValue",
             }
         })
+        date_column = indexes.get("date")
+        if date_column is not None:
+            requests.append({
+                "repeatCell": {
+                    "range": {
+                        "sheetId": sheet_id,
+                        "startRowIndex": data_start,
+                        "endRowIndex": data_start + len(values),
+                        "startColumnIndex": date_column,
+                        "endColumnIndex": date_column + 1,
+                    },
+                    "cell": {
+                        "userEnteredFormat": {
+                            "numberFormat": {"type": "DATE", "pattern": "yyyy-mm-dd"}
+                        }
+                    },
+                    "fields": "userEnteredFormat.numberFormat",
+                }
+            })
     if requests:
         service.spreadsheets().batchUpdate(spreadsheetId=spreadsheet_id, body={"requests": requests}).execute()
-    return len(rows_to_insert)
+    return len(rows_to_insert), duplicate_count
 
 
 def make_service(service_account_path: Path) -> Any:
@@ -408,36 +391,11 @@ def make_service(service_account_path: Path) -> Any:
 def get_spreadsheet_context(
     service: Any,
     url: str,
-    duplicate_window: int,
 ) -> tuple[str, dict[str, Any], int, list[object], list[list[object]]]:
     spreadsheet_id, gid = parse_sheet_url(url)
     properties = locate_sheet(service, spreadsheet_id, gid)
-    header_index, headers, recent_rows = get_header_and_recent_rows(
-        service, spreadsheet_id, properties["title"], duplicate_window
-    )
-    return spreadsheet_id, properties, header_index, headers, recent_rows
-
-
-def all_sheet_records_are_in_local(
-    headers: list[object],
-    recent_rows: list[list[object]],
-    local_rows: list[dict[str, str]],
-    duplicate_window: int,
-) -> bool:
-    """Return true when every non-empty row in a full remote window occurs locally."""
-    indexes, _ = target_field_indexes(headers)
-    remote_records = [
-        sheet_row_to_record(row, indexes)
-        for row in recent_rows[:duplicate_window]
-        if any(value not in (None, "") for value in row)
-    ]
-    if len(remote_records) != duplicate_window:
-        return False
-
-    local_index = DuplicateIndex()
-    for row in local_rows:
-        local_index.add(row)
-    return all(local_index.contains(record) for record in remote_records)
+    header_index, headers, sheet_rows = get_header_and_rows(service, spreadsheet_id, properties["title"])
+    return spreadsheet_id, properties, header_index, headers, sheet_rows
 
 
 def sync_exports(
@@ -446,11 +404,11 @@ def sync_exports(
     personal_csv: Optional[Path],
     credit_card_csv: Optional[Path],
     config_dir: Path,
-) -> dict[str, int]:
+) -> tuple[dict[str, int], int]:
     sync_personal = personal_csv is not None or credit_card_csv is not None
     sync_family = family_csv is not None
     if not sync_personal and not sync_family:
-        return {}
+        return {}, 0
 
     sheet_config = config.get("google_sheets")
     if not isinstance(sheet_config, dict):
@@ -474,41 +432,28 @@ def sync_exports(
     if credit_card_csv is not None:
         personal_rows.extend(read_csv_rows(credit_card_csv))
     family_rows = read_csv_rows(family_csv) if family_csv is not None else []
-    window = int(sheet_config.get("duplicate_window", 10))
-    if window < 1:
-        raise ValueError("google_sheets.duplicate_window must be a positive integer")
-
     try:
         plans: dict[str, tuple[str, dict[str, Any], int, list[object], list[list[object]], list[dict[str, str]]]] = {}
         if sync_personal:
-            context = get_spreadsheet_context(service, personal_url, window)
+            context = get_spreadsheet_context(service, personal_url)
             plans["personal and credit card"] = (*context, personal_rows)
         if sync_family:
-            context = get_spreadsheet_context(service, family_url, window)
+            context = get_spreadsheet_context(service, family_url)
             plans["family"] = (*context, family_rows)
 
-        # Preflight every target before any writes so a duplicate error cannot
-        # leave only one of the configured sheets updated.
-        for sheet_name, (_, _, _, headers, recent_rows, rows) in plans.items():
-            if all_sheet_records_are_in_local(headers, recent_rows, rows, window):
-                raise DuplicateRecordsFound(
-                    f"Duplicates found: all {window} recent records in the {sheet_name} sheet "
-                    "are present in the generated CSVs. No Google Sheets updates were made. "
-                    "Increase duplicate_window in config.toml to check more records."
-                )
-
         added: dict[str, int] = {}
-        for sheet_name, (spreadsheet_id, properties, header_index, headers, recent_rows, rows) in plans.items():
-            added[sheet_name] = prepend_unique_rows(
+        duplicate_count = 0
+        for sheet_name, (spreadsheet_id, properties, header_index, headers, sheet_rows, rows) in plans.items():
+            added[sheet_name], skipped = prepend_unique_rows(
                 service,
                 spreadsheet_id,
                 properties,
                 header_index,
                 headers,
-                recent_rows,
+                sheet_rows,
                 rows,
-                window,
             )
+            duplicate_count += skipped
     except Exception as exc:
         raise RuntimeError(f"Google Sheets synchronization failed: {exc}") from exc
-    return added
+    return added, duplicate_count

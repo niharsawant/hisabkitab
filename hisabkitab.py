@@ -412,7 +412,7 @@ def main() -> int:
             credit_personal_csv = personal_csv_path("credit_personal") if sync_personal else None
 
             try:
-                added = sync_exports(
+                added, duplicate_count = sync_exports(
                     CONFIG,
                     output_paths.get("family") if "family" in input_paths else None,
                     personal_csv,
@@ -430,6 +430,8 @@ def main() -> int:
                 print(f"Added {added['personal and credit card']} rows to the personal and credit card Google Sheet")
             if "family" in added:
                 print(f"Added {added['family']} rows to the family Google Sheet")
+            if duplicate_count:
+                print(f"Skipped {duplicate_count} duplicate rows already present in the Google Sheets or CSV batch")
     except (OSError, ValueError, KeyError, RuntimeError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1

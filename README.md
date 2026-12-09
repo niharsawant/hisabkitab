@@ -30,7 +30,6 @@ Here’s what you can configure:
 | `statements.personal_credit_account_bank` | Bank for the personal credit card statement. Supports `ICICI` (Excel) and `HSBC` (CSV). |
 | `google_sheets.personal_and_credit_url` | The sheet where personal bank and credit card transactions are combined. |
 | `google_sheets.family_url` | The sheet for family bank transactions. |
-| `google_sheets.duplicate_window` | How many recent sheet records to check for duplicates. The default is `10`. |
 | `google_sheets.service_account_file` | The path to the Google service account JSON key. The default is `service-account.json` in the project folder. |
 
 Add one `[[rules]]` block for each category. For example:
@@ -71,7 +70,6 @@ Add or update this `[google_sheets]` section in `config.toml`:
 [google_sheets]
 personal_and_credit_url = "https://docs.google.com/spreadsheets/d/YOUR_PERSONAL_SHEET_ID/edit?gid=0"
 family_url = "https://docs.google.com/spreadsheets/d/YOUR_FAMILY_SHEET_ID/edit?gid=0"
-duplicate_window = 10
 service_account_file = "service-account.json"
 ```
 
@@ -79,7 +77,7 @@ Replace the sample IDs with the IDs from your spreadsheets. The ID is the part a
 
 For a sheet that already contains data, its header row should be somewhere in the first 10 rows. HisabKitab recognizes names such as `Date` or `Transaction Date`, and `Note`, `Notes`, or `Details`. Missing HisabKitab columns are added after the existing columns. Existing headers and custom columns are kept in place; an empty sheet can be initialized automatically.
 
-When syncing, the script compares the latest `duplicate_window` records in each sheet with the corresponding generated CSV rows. Personal bank and credit card records are combined for the personal sheet; family records are checked against the family sheet. Matching rows are skipped. If every fetched sheet record is already in its CSV batch, the run stops with an error and suggests increasing `duplicate_window`. This check happens before writing, so neither sheet is updated in that case.
+When syncing, the script compares every generated CSV row with all transaction rows in the matching Google Sheet. Personal bank and credit card records are combined for the personal sheet; family records are checked against the family sheet. Existing transactions and duplicate rows within a local batch are skipped, and new rows are prepended. After syncing, the console reports how many duplicate rows were skipped.
 
 ## ▶️ Run the script
 
