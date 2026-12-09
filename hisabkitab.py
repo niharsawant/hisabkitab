@@ -42,10 +42,10 @@ HEADERS = ("Date", "Amount", "Category", "Payment Mode", "Type", "Note", "Transa
 __version__ = "v0.1.1"
 CATEGORY_RULES_PATH = Path(__file__).with_name("config.toml")
 
-DEFAULT_STATEMENT_BANKS = {
-    "family_account_bank": ("ICICI",),
-    "personal_account_bank": ("ICICI",),
-    "personal_credit_account_bank": ("ICICI", "HSBC"),
+SUPPORTED_BANK_FORMATS = {
+    "family_account": {"ICICI": "XLS"},
+    "personal_account": {"ICICI": "XLS"},
+    "personal_credit_account": {"ICICI": "XLS", "HSBC": "CSV"},
 }
 
 
@@ -80,21 +80,43 @@ def load_category_rules(config: dict[str, object]) -> tuple[tuple[tuple[str, ...
 
 
 def load_statement_config(config: dict[str, object]) -> dict[str, str]:
-    """Validate the configured bank for each statement type."""
+    """Validate configured banks and file types for each statement."""
     statements = config.get("statements", {})
     if not isinstance(statements, dict):
         raise SystemExit("[statements] in config.toml must be a TOML table")
 
     parsed = {}
-    for key, default in DEFAULT_STATEMENT_BANKS.items():
-        allowed_banks = default
-        value = str(statements.get(key, allowed_banks[0])).strip()
-        supported = {bank.casefold(): bank for bank in allowed_banks}
-        if value.casefold() not in supported:
-            accepted = " or ".join(repr(bank) for bank in allowed_banks)
-            raise SystemExit(f"Unsupported {key} value {value!r}; currently only {accepted} is supported")
-        parsed[key] = supported[value.casefold()]
+    for statement, bank_formats in SUPPORTED_BANK_FORMATS.items():
+        bank_key = f"{statement}_bank"
+        file_type_key = f"{statement}_file_type"
+        raw_bank = str(statements.get(bank_key, "ICICI")).strip()
+        supported_banks = {bank.casefold(): bank for bank in bank_formats}
+        if raw_bank.casefold() not in supported_banks:
+            accepted_banks = ", ".join(bank_formats)
+            raise SystemExit(f"Unsupported {bank_key} value {raw_bank!r}; supported banks: {accepted_banks}")
+        bank = supported_banks[raw_bank.casefold()]
+        file_type = str(statements.get(file_type_key, bank_formats[bank])).strip().upper()
+        if file_type not in {"CSV", "XLS"}:
+            raise SystemExit(f"Unsupported {file_type_key} value {file_type!r}; choose 'CSV' or 'XLS'")
+        supported_type = bank_formats[bank]
+        if file_type != supported_type:
+            raise SystemExit(
+                f"File format '{file_type}' is not supported for bank '{bank}' in {statement}; "
+                f"supported file format: '{supported_type}'"
+            )
+        parsed[bank_key] = bank
+        parsed[file_type_key] = file_type
     return parsed
+
+
+def validate_input_file_type(statement: str, input_path: Path, file_type: str) -> None:
+    actual_type = input_path.suffix.lstrip(".").upper()
+    if actual_type != file_type:
+        bank = STATEMENT_CONFIG[f"{statement}_bank"]
+        raise ValueError(
+            f"File format '{actual_type or '(none)'}' is not supported for bank '{bank}' "
+            f"in {statement.replace('_', ' ')}; configured file type is '{file_type}'"
+        )
 
 
 CONFIG = load_config()
@@ -209,8 +231,8 @@ def convert(input_path: Path, output_path: Path, payment_mode: str, bank: str) -
     return len(transactions)
 
 
-def convert_credit_card(input_path: Path, output_path: Path, bank: str) -> int:
-    if bank == "HSBC":
+def convert_credit_card(input_path: Path, output_path: Path, bank: str, file_type: str) -> int:
+    if file_type == "CSV":
         return convert_hsbc_credit_card(input_path, output_path, bank)
     return convert_icici_credit_card(input_path, output_path, bank)
 
@@ -320,14 +342,18 @@ def main() -> int:
         parser.add_argument("-d", "--dev", action="store_true", help="use the three statement files in ./input without prompting")
         args = parser.parse_args()
 
+        statement_prefixes = {
+            "family": "family_account",
+            "personal": "personal_account",
+            "credit_personal": "personal_credit_account",
+        }
         if args.dev:
+            input_names = {"family": "family", "personal": "personal", "credit_personal": "credit-personal"}
             expected_inputs = {
-                "family": Path.cwd() / "input" / "family.xls",
-                "personal": Path.cwd() / "input" / "personal.xls",
-                "credit_personal": Path.cwd() / "input" / (
-                    "credit-personal.csv" if STATEMENT_CONFIG["personal_credit_account_bank"] == "HSBC"
-                    else "credit-personal.xls"
-                ),
+                account: Path.cwd() / "input" / (
+                    f"{input_names[account]}.{STATEMENT_CONFIG[f'{statement_prefixes[account]}_file_type'].lower()}"
+                )
+                for account in statement_prefixes
             }
             input_paths = {}
             for account, input_path in expected_inputs.items():
@@ -339,13 +365,20 @@ def main() -> int:
                 raise FileNotFoundError("No development input files were found in ./input; nothing to convert.")
         else:
             account_inputs = (
-                ("family", "Provide Excel sheet of the family bank account: "),
-                ("personal", "Provide Excel sheet of the personal bank account: "),
+                (
+                    "family",
+                    f"Provide {STATEMENT_CONFIG['family_account_bank']} family bank statement "
+                    f"({STATEMENT_CONFIG['family_account_file_type']}): ",
+                ),
+                (
+                    "personal",
+                    f"Provide {STATEMENT_CONFIG['personal_account_bank']} personal bank statement "
+                    f"({STATEMENT_CONFIG['personal_account_file_type']}): ",
+                ),
                 (
                     "credit_personal",
-                    "Provide personal credit card statement file (CSV for HSBC, Excel for ICICI): "
-                    if STATEMENT_CONFIG["personal_credit_account_bank"] == "HSBC"
-                    else "Provide Excel sheet of the personal credit card statement: ",
+                    f"Provide {STATEMENT_CONFIG['personal_credit_account_bank']} personal credit card statement "
+                    f"({STATEMENT_CONFIG['personal_credit_account_file_type']}): ",
                 ),
             )
             input_paths = {}
@@ -380,16 +413,14 @@ def main() -> int:
             "credit_personal": output_dir / f"credit-personal-{run_date}.csv",
         }
         payment_modes = {"family": "Family", "personal": "Personal"}
-        statement_bank_keys = {
-            "family": "family_account_bank",
-            "personal": "personal_account_bank",
-            "credit_personal": "personal_credit_account_bank",
-        }
         for account, input_path in input_paths.items():
             output_path = output_paths[account]
-            bank = STATEMENT_CONFIG[statement_bank_keys[account]]
+            statement = statement_prefixes[account]
+            bank = STATEMENT_CONFIG[f"{statement}_bank"]
+            file_type = STATEMENT_CONFIG[f"{statement}_file_type"]
+            validate_input_file_type(statement, input_path, file_type)
             if account == "credit_personal":
-                count = convert_credit_card(input_path, output_path, bank)
+                count = convert_credit_card(input_path, output_path, bank, file_type)
             else:
                 count = convert(input_path, output_path, payment_modes[account], bank)
             if args.dev:

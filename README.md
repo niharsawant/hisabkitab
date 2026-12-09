@@ -4,7 +4,7 @@ Convert family, personal bank, and credit card statements into date-sorted CSV f
 
 ## ⚙️ Setup
 
-The script reads `.xls` and `.xlsx` statements, plus headerless CSV files for HSBC credit cards. Google Sheets support requires Python 3.11 or newer. Set up a virtual environment and install the required packages:
+The script reads `.xls` statements and headerless HSBC credit card CSV files. Google Sheets support requires Python 3.11 or newer. Set up a virtual environment and install the required packages:
 
 ```sh
 python3.11 -m venv .venv
@@ -26,8 +26,11 @@ Here’s what you can configure:
 | `rules.keys` | Text snippets to look for in a transaction note. Matches are case-insensitive. |
 | `rules.category` | The category to use when one of the rule’s keys matches. |
 | `statements.family_account_bank` | Bank for the family account statement. Currently only `ICICI` is supported. |
+| `statements.family_account_file_type` | Family account file type. Currently `XLS` is supported with ICICI. |
 | `statements.personal_account_bank` | Bank for the personal account statement. Currently only `ICICI` is supported. |
-| `statements.personal_credit_account_bank` | Bank for the personal credit card statement. Supports `ICICI` (Excel) and `HSBC` (CSV). |
+| `statements.personal_account_file_type` | Personal account file type. Currently `XLS` is supported with ICICI. |
+| `statements.personal_credit_account_bank` | Bank for the personal credit card statement. Supports `ICICI` (XLS) and `HSBC` (CSV). |
+| `statements.personal_credit_account_file_type` | Credit card file type: `XLS` for ICICI or `CSV` for HSBC. |
 | `google_sheets.personal_and_credit_url` | The sheet where personal bank and credit card transactions are combined. |
 | `google_sheets.family_url` | The sheet for family bank transactions. |
 | `google_sheets.service_account_file` | The path to the Google service account JSON key. The default is `service-account.json` in the project folder. |
@@ -46,7 +49,7 @@ category = "Bills"
 
 If none of the keywords match, the transaction is categorized as `Others`.
 
-The three bank settings live in `[statements]`. Family and personal bank accounts currently use `ICICI`. For personal credit cards, use `ICICI` for the existing Excel statement or `HSBC` for the HSBC CSV statement. The HSBC CSV must not have a header row; its first three columns must be date, note, and amount, in that order. Category is inferred from the note using the same rules as the other statements.
+The bank and file type settings live in `[statements]`. Family and personal bank accounts currently support `ICICI` with `XLS`. Personal credit cards support `ICICI` with `XLS`, or `HSBC` with `CSV`. Other bank and file type combinations produce an error. The HSBC CSV must not have a header row; its first three columns must be date, note, and amount, in that order. Category is inferred from the note using the same rules as the other statements.
 
 ### 🔗 Connect to Google Sheets
 
@@ -111,8 +114,8 @@ During development, keep any statements you want to process in `input/` using th
 | --- | --- |
 | Family bank account | `family.xls` |
 | Personal bank account | `personal.xls` |
-| Personal credit card with ICICI selected | `credit-personal.xls` |
-| Personal credit card with HSBC selected | `credit-personal.csv` |
+| Personal credit card configured as ICICI / XLS | `credit-personal.xls` |
+| Personal credit card configured as HSBC / CSV | `credit-personal.csv` |
 
 Then run:
 
