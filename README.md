@@ -96,7 +96,7 @@ At each prompt, enter a local file path or `file://` URL. The prompts appear in 
 2. Personal bank account
 3. Personal credit card statement
 
-You can leave a prompt blank to skip that statement. Missing or invalid files are warned about and skipped; at least one valid file is needed. CSV filenames include the run date, and transaction dates use `YYYY-MM-DD`:
+You can leave a prompt blank to skip that statement. Missing files and invalid paths are warned about and skipped; a file whose extension does not match its configured bank format raises an error. At least one valid file is needed. CSV filenames include the run date, and transaction dates use `YYYY-MM-DD`:
 
 - `family-YYYY-MM-DD.csv`
 - `personal-YYYY-MM-DD.csv`
