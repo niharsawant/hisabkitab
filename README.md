@@ -4,18 +4,16 @@ Convert family, personal bank, and credit card statements into date-sorted CSV f
 
 ## ⚙️ Setup
 
-The script reads `.xls` and `.xlsx` statements, plus headerless CSV files for HSBC credit cards. First, install the required packages and make a local copy of the example configuration:
+The script reads `.xls` and `.xlsx` statements, plus headerless CSV files for HSBC credit cards. Google Sheets support requires Python 3.11 or newer. Set up a virtual environment and install the required packages:
 
 ```sh
-python3 -m pip install python-calamine google-api-python-client google-auth
+python3.11 -m venv .venv
+source .venv/bin/activate
+python -m pip install python-calamine google-api-python-client google-auth
 cp config.example.toml config.toml
 ```
 
-If you’re using Python earlier than 3.11, install `tomli` too:
-
-```sh
-python3 -m pip install tomli
-```
+In your IDE, select `.venv/bin/python` as the project interpreter. Activate the virtual environment in each new terminal before running HisabKitab.
 
 ### 📄 Configure the TOML file
 
@@ -88,7 +86,7 @@ When syncing, the script compares the latest `duplicate_window` records in each 
 Run without `--dev` to enter your statement paths and sync transactions to Google Sheets:
 
 ```sh
-python3 hisabkitab.py
+python hisabkitab.py
 ```
 
 At each prompt, enter a local file path or `file://` URL. The prompts appear in this order:
@@ -121,7 +119,7 @@ During development, keep any statements you want to process in `input/` using th
 Then run:
 
 ```sh
-python3 hisabkitab.py --dev
+python hisabkitab.py --dev
 ```
 
 HisabKitab processes whichever of these files are present, as long as at least one is available. It saves the CSVs to `output/` and skips Google Sheets writes in development mode.
