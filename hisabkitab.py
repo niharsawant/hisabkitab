@@ -27,7 +27,7 @@ except ModuleNotFoundError:  # Python 3.10 and earlier
         raise SystemExit("Missing dependency: install tomli with 'python -m pip install tomli'") from exc
 
 
-__version__ = "v0.1.1"
+__version__ = "v0.1.3"
 CATEGORY_RULES_PATH = Path(__file__).with_name("config.toml")
 
 
